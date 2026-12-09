@@ -1874,6 +1874,126 @@ class TestLogicalRouterPortOps(OvnNorthboundTest):
             self.assertEqual(lrp.networks, networks)
 
 
+class TestLrVrfOps(OvnNorthboundTest):
+    """Tests for the Dynamic_Routing_VRF table commands.
+
+    Requires an OVN build whose OVN_Northbound schema contains the
+    Dynamic_Routing_VRF table.
+    """
+
+    def setUp(self):
+        super(TestLrVrfOps, self).setUp()
+        if 'Dynamic_Routing_VRF' not in self.api.tables:
+            self.skipTest("Schema has no Dynamic_Routing_VRF table")
+        self.lr = self.useFixture(fixtures.LogicalRouterFixture(self.api)).obj
+
+    def _lrp_add(self, router, port):
+        lrp = self.api.lrp_add(router.uuid, port, 'de:ad:be:ef:4d:ad',
+                               ['192.0.2.0/24']).execute(check_error=True)
+        self.addCleanup(self.api.lrp_del(port, if_exists=True).execute,
+                        check_error=True)
+        return lrp
+
+    def _lr_vrf_add(self, router, table_id, **kwargs):
+        vrf = self.api.lr_vrf_add(router.uuid, table_id,
+                                  **kwargs).execute(check_error=True)
+        self.assertIn(vrf.uuid,
+                      self.api.tables['Dynamic_Routing_VRF'].rows)
+        self.assertIn(vrf.uuid,
+                      [v.uuid for v in router.dynamic_routing_vrfs])
+        return vrf
+
+    def test_lr_vrf_add(self):
+        self._lr_vrf_add(self.lr, 42)
+
+    def test_lr_vrf_add_settings(self):
+        port = self._lrp_add(self.lr, utils.get_rand_device_name())
+        gw_port = self._lrp_add(self.lr, utils.get_rand_device_name())
+        name = 'vrf42'
+        import_tables = ['tenant blue', 'tenant red']
+        export_tables = ['tenant blue']
+        options = {'dynamic-routing-maintain-vrf': 'true'}
+        vrf = self._lr_vrf_add(
+            self.lr, 42, name=name, import_tables=import_tables,
+            export_tables=export_tables, export_ports=[port.uuid],
+            gateway_ports=[gw_port.name], options=options,
+            external_ids={'mykey': 'myvalue'})
+        self.assertEqual(42, vrf.table_id)
+        self.assertEqual(name, vrf.name)
+        self.assertEqual(sorted(import_tables), sorted(vrf.import_tables))
+        self.assertEqual(sorted(export_tables), sorted(vrf.export_tables))
+        self.assertEqual([port.uuid], vrf.export_ports)
+        self.assertEqual([gw_port.uuid], vrf.gateway_ports)
+        self.assertEqual(options, vrf.options)
+        self.assertEqual({'mykey': 'myvalue'}, vrf.external_ids)
+
+    def test_lr_vrf_add_exists(self):
+        self._lr_vrf_add(self.lr, 42)
+        cmd = self.api.lr_vrf_add(self.lr.uuid, 42)
+        self.assertRaises(RuntimeError, cmd.execute, check_error=True)
+
+    def test_lr_vrf_add_may_exist(self):
+        vrf = self._lr_vrf_add(self.lr, 42)
+        vrf2 = self.api.lr_vrf_add(self.lr.uuid, 42,
+                                   may_exist=True).execute(check_error=True)
+        self.assertEqual(vrf.uuid, vrf2.uuid)
+        self.assertEqual(1, len(self.api.tables['Dynamic_Routing_VRF'].rows))
+
+    def test_lr_vrf_add_invalid_table_id(self):
+        for table_id in (0, -1, 2 ** 32, '42', 1.5):
+            self.assertRaises(TypeError, self.api.lr_vrf_add, self.lr.uuid,
+                              table_id)
+
+    def test_lr_vrf_add_invalid_name(self):
+        self.assertRaises(TypeError, self.api.lr_vrf_add, self.lr.uuid, 42,
+                          name='')
+        self.assertRaises(TypeError, self.api.lr_vrf_add, self.lr.uuid, 42,
+                          name=42)
+
+    def test_lr_vrf_add_port_from_other_router(self):
+        other = self.useFixture(fixtures.LogicalRouterFixture(self.api)).obj
+        port = self._lrp_add(other, utils.get_rand_device_name())
+        cmd = self.api.lr_vrf_add(self.lr.uuid, 42,
+                                  gateway_ports=[port.uuid])
+        self.assertRaises(RuntimeError, cmd.execute, check_error=True)
+        cmd = self.api.lr_vrf_add(self.lr.uuid, 43,
+                                  export_ports=[port.name])
+        self.assertRaises(RuntimeError, cmd.execute, check_error=True)
+
+    def test_lr_vrf_del(self):
+        vrf = self._lr_vrf_add(self.lr, 42)
+        self.api.lr_vrf_del(self.lr.uuid, 42).execute(check_error=True)
+        self.assertNotIn(vrf.uuid,
+                         self.api.tables['Dynamic_Routing_VRF'].rows)
+        self.assertNotIn(vrf.uuid,
+                         [v.uuid for v in self.lr.dynamic_routing_vrfs])
+
+    def test_lr_vrf_del_missing(self):
+        cmd = self.api.lr_vrf_del(self.lr.uuid, 42)
+        self.assertRaises(RuntimeError, cmd.execute, check_error=True)
+
+    def test_lr_vrf_del_if_exists(self):
+        self.api.lr_vrf_del(self.lr.uuid, 42,
+                            if_exists=True).execute(check_error=True)
+        # deleting an existing VRF with if_exists also succeeds
+        self._lr_vrf_add(self.lr, 42)
+        self.api.lr_vrf_del(self.lr.uuid, 42,
+                            if_exists=True).execute(check_error=True)
+        self.assertEqual(0, len(self.api.tables['Dynamic_Routing_VRF'].rows))
+
+    def test_lr_vrf_list(self):
+        table_ids = [42, 7, 100, 3]
+        for table_id in table_ids:
+            self._lr_vrf_add(self.lr, table_id)
+        vrfs = self.api.lr_vrf_list(self.lr.uuid).execute(check_error=True)
+        self.assertEqual(sorted(table_ids), [v.table_id for v in vrfs])
+        # a VRF on another router is not listed
+        other = self.useFixture(fixtures.LogicalRouterFixture(self.api)).obj
+        self._lr_vrf_add(other, 5)
+        vrfs = self.api.lr_vrf_list(self.lr.uuid).execute(check_error=True)
+        self.assertEqual(sorted(table_ids), [v.table_id for v in vrfs])
+
+
 class TestLoadBalancerOps(OvnNorthboundTest):
 
     def _lb_add(self, lb, vip, ips, protocol=const.PROTO_TCP, may_exist=False,

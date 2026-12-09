@@ -1319,6 +1319,120 @@ class LspDetachMirror(cmd.BaseCommand):
             raise RuntimeError(msg) from e
 
 
+class LrVrfAddCommand(cmd.BaseCommand):
+    def __init__(self, api, router, table_id, may_exist=False, name=None,
+                 import_tables=None, export_tables=None, export_ports=None,
+                 gateway_ports=None, options=None, **columns):
+        if (not isinstance(table_id, int) or isinstance(table_id, bool) or
+                not 1 <= table_id <= 4294967295):
+            raise TypeError(
+                "table_id must be an integer in [1, 4294967295], got %r" % (
+                    table_id,))
+        if name is not None and (not isinstance(name, str) or not name):
+            raise TypeError("name must be a nonempty string")
+        super().__init__(api)
+        self.router = router
+        self.table_id = table_id
+        self.may_exist = may_exist
+        self.name = name
+        self.import_tables = import_tables or []
+        self.export_tables = export_tables or []
+        self.export_ports = export_ports or []
+        self.gateway_ports = gateway_ports or []
+        self.options = options or {}
+        self.columns = columns
+
+    def _resolve_port(self, txn, port, router):
+        lrp = self.api.lookup('Logical_Router_Port', port)
+        if lrp not in router.ports:
+            msg = "Port %s does not belong to router %s" % (
+                port, router.name)
+            raise RuntimeError(msg)
+        return lrp
+
+    def run_idl(self, txn):
+        # Remain backwards compatible with schemas that do not have the
+        # Dynamic_Routing_VRF table
+        if 'Dynamic_Routing_VRF' not in self.api.tables:
+            return
+        lr = self.api.lookup('Logical_Router', self.router)
+        vrfs = getattr(lr, 'dynamic_routing_vrfs', [])
+        for vrf in vrfs:
+            if vrf.table_id == self.table_id:
+                if not self.may_exist:
+                    msg = "VRF %d already exists on router %s" % (
+                        self.table_id, self.router)
+                    raise RuntimeError(msg)
+                self.result = rowview.RowView(vrf)
+                return
+        export_ports = [self._resolve_port(txn, p, lr)
+                        for p in self.export_ports]
+        gateway_ports = [self._resolve_port(txn, p, lr)
+                         for p in self.gateway_ports]
+        vrf = txn.insert(self.api.tables['Dynamic_Routing_VRF'])
+        vrf.table_id = self.table_id
+        if self.name:
+            vrf.name = self.name
+        vrf.options = self.options
+        vrf.import_tables = self.import_tables
+        vrf.export_tables = self.export_tables
+        vrf.export_ports = export_ports
+        vrf.gateway_ports = gateway_ports
+        self.set_columns(vrf, **self.columns)
+        lr.addvalue('dynamic_routing_vrfs', vrf)
+        self.result = vrf.uuid
+
+    def post_commit(self, txn):
+        real_uuid = txn.get_insert_uuid(self.result)
+        if real_uuid:
+            row = self.api.tables['Dynamic_Routing_VRF'].rows[real_uuid]
+            self.result = rowview.RowView(row)
+
+
+class LrVrfDelCommand(cmd.BaseCommand):
+    def __init__(self, api, router, table_id, if_exists=False):
+        super().__init__(api)
+        self.router = router
+        self.table_id = table_id
+        self.if_exists = if_exists
+
+    def run_idl(self, txn):
+        # Remain backwards compatible with schemas that do not have the
+        # Dynamic_Routing_VRF table
+        if 'Dynamic_Routing_VRF' not in self.api.tables:
+            return
+        lr = self.api.lookup('Logical_Router', self.router)
+        for vrf in getattr(lr, 'dynamic_routing_vrfs', []):
+            if vrf.table_id == self.table_id:
+                lr.delvalue('dynamic_routing_vrfs', vrf)
+                # Delete the row too, so that commands later in this
+                # transaction do not see it. The server garbage collects it
+                # once the last strong reference is gone, like ovn-nbctl does
+                vrf.delete()
+                return
+        if not self.if_exists:
+            msg = "VRF %d does not exist on router %s" % (
+                self.table_id, self.router)
+            raise RuntimeError(msg)
+
+
+class LrVrfListCommand(cmd.ReadOnlyCommand):
+    def __init__(self, api, router):
+        super().__init__(api)
+        self.router = router
+
+    def run_idl(self, txn):
+        # Remain backwards compatible with schemas that do not have the
+        # Dynamic_Routing_VRF table
+        if 'Dynamic_Routing_VRF' not in self.api.tables:
+            self.result = []
+            return
+        lr = self.api.lookup('Logical_Router', self.router)
+        vrfs = sorted(getattr(lr, 'dynamic_routing_vrfs', []),
+                      key=lambda v: (v.table_id, v.uuid))
+        self.result = [rowview.RowView(v) for v in vrfs]
+
+
 class LrRouteAddCommand(cmd.BaseCommand):
     def __init__(self, api, router, prefix, nexthop, port=None,
                  policy='dst-ip', may_exist=False, ecmp=False,

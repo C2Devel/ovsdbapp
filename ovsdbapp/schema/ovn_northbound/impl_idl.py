@@ -23,6 +23,8 @@ class OvnNbApiIdlImpl(ovs_idl.Backend, api.API):
     lookup_table = {
         'Logical_Switch': idlutils.RowLookup('Logical_Switch', 'name', None),
         'Logical_Router': idlutils.RowLookup('Logical_Router', 'name', None),
+        'Logical_Router_Port': idlutils.RowLookup('Logical_Router_Port',
+                                                  'name', None),
         'Load_Balancer': idlutils.RowLookup('Load_Balancer', 'name', None),
     }
 
@@ -234,6 +236,19 @@ class OvnNbApiIdlImpl(ovs_idl.Backend, api.API):
 
     def lrp_del_networks(self, port, networks, if_exists=False):
         return cmd.LrpDelNetworksCommand(self, port, networks, if_exists)
+
+    def lr_vrf_add(self, router, table_id, may_exist=False, name=None,
+                   import_tables=None, export_tables=None, export_ports=None,
+                   gateway_ports=None, options=None, **columns):
+        return cmd.LrVrfAddCommand(self, router, table_id, may_exist, name,
+                                   import_tables, export_tables, export_ports,
+                                   gateway_ports, options, **columns)
+
+    def lr_vrf_del(self, router, table_id, if_exists=False):
+        return cmd.LrVrfDelCommand(self, router, table_id, if_exists)
+
+    def lr_vrf_list(self, router):
+        return cmd.LrVrfListCommand(self, router)
 
     def lr_route_add(self, router, prefix, nexthop, port=None,
                      policy='dst-ip', may_exist=False, ecmp=False,
