@@ -734,6 +734,72 @@ class API(api.API, metaclass=abc.ABCMeta):
         """
 
     @abc.abstractmethod
+    def lr_vrf_add(self, router, table_id, may_exist=False, name=None,
+                   import_tables=None, export_tables=None, export_ports=None,
+                   gateway_ports=None, options=None, **columns):
+        """Add a VRF (Dynamic_Routing_VRF) to 'router'
+
+        On schemas that do not have the Dynamic_Routing_VRF table, this
+        command is a no-op and its result will be None.
+
+        :param router:         The name or uuid of the router
+        :type router:          string or uuid.UUID
+        :param table_id:       The Linux routing table ID of the VRF,
+                               in the range [1, 4294967295]
+        :type table_id:        int
+        :param may_exist:      If True, don't fail if a VRF with the same
+                               table_id already exists on the router
+        :type may_exist:       boolean
+        :param name:           The Linux VRF interface name
+        :type name:            string
+        :param import_tables:  LR route tables that receive learned routes
+        :type import_tables:   list of strings
+        :param export_tables:  LR route tables whose static routes are
+                               exported
+        :type export_tables:   list of strings
+        :param export_ports:   Logical router ports eligible for route
+                               export. Ports must belong to 'router'
+        :type export_ports:    list of strings or uuid.UUIDs
+        :param gateway_ports:  Logical router ports through which routes
+                               are exchanged. Ports must belong to 'router'
+        :type gateway_ports:   list of strings or uuid.UUIDs
+        :param options:        Options for the VRF, e.g.
+                               dynamic-routing-no-learning,
+                               dynamic-routing-maintain-vrf
+        :type options:         dict of string:string
+        :returns:              :class:`Command` with RowView result
+        """
+
+    @abc.abstractmethod
+    def lr_vrf_del(self, router, table_id, if_exists=False):
+        """Remove a VRF (Dynamic_Routing_VRF) from 'router'
+
+        On schemas that do not have the Dynamic_Routing_VRF table, this
+        command is a no-op (behaves as if if_exists=True).
+
+        :param router:    The name or uuid of the router
+        :type router:     string or uuid.UUID
+        :param table_id:  The Linux routing table ID of the VRF to remove
+        :type table_id:   int
+        :param if_exists: If True, don't fail if the VRF doesn't exist
+        :type if_exists:  boolean
+        :returns:         :class:`Command` with no result
+        """
+
+    @abc.abstractmethod
+    def lr_vrf_list(self, router):
+        """List VRFs (Dynamic_Routing_VRFs) configured on 'router'
+
+        On schemas that do not have the Dynamic_Routing_VRF table, this
+        command returns an empty list.
+
+        :param router:    The name or uuid of the router
+        :type router:     string or uuid.UUID
+        :returns:         :class:`Command` with RowView list result,
+                          sorted by table_id
+        """
+
+    @abc.abstractmethod
     def lr_route_add(self, router, prefix, nexthop, port=None,
                      policy='dst-ip', may_exist=False, ecmp=False,
                      route_table=const.MAIN_ROUTE_TABLE):
